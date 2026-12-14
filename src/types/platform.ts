@@ -51,6 +51,7 @@ export interface SettingsConfig {
   graphicsQuality: 'high' | 'medium';
   showTypingKeyboardHint: boolean;
   cameraSensitivity: number;
+  touchControls: 'auto' | 'on' | 'off';
 }
 
 export type GameCategory = 'Thể thao' | 'Sinh tồn' | 'Tốc độ';

@@ -4,6 +4,7 @@ import { Flame, Home, Keyboard, RotateCcw, Trophy, Zap } from 'lucide-react';
 import { animateAvatar, AvatarRig, createBlockyAvatar } from '../../engine/avatar3d';
 import { createParticleSystem } from '../../engine/threeUtils';
 import { soundEngine } from '../../audio/soundEngine';
+import { useTouchMode } from '../../hooks/useTouchMode';
 import { AvatarConfig, GameComponentProps } from '../../types/platform';
 
 type TypeMode = 'reflex' | 'vi' | 'en';
@@ -88,6 +89,7 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
 
   const [mode, setMode] = useState<TypeMode>('vi');
   const [difficulty, setDifficulty] = useState<BotDifficulty>('medium');
+  const { showTouchControls, isCompactViewport } = useTouchMode(settings.touchControls);
   const [phase, setPhase] = useState<'setup' | 'countdown' | 'racing' | 'finished'>('setup');
   const [countdownNum, setCountdownNum] = useState(3);
   const [raceSeed, setRaceSeed] = useState(0);
@@ -226,6 +228,70 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
     [stats.typeBestWpm]
   );
 
+  const handleCharInput = useCallback(
+    (rawChar: string) => {
+      if (pausedRef.current || phase !== 'racing') return;
+      const currentWord = tokens[tokenIdx] ?? '';
+      const expectedChar = currentWord[charIdx];
+      if (!expectedChar) return;
+
+      const sim = simRef.current;
+      sim.typedTotal += 1;
+
+      if (rawChar.toUpperCase() === expectedChar.toUpperCase()) {
+        sim.typedCorrect += 1;
+        sim.streak += 1;
+        if (sim.streak > sim.maxStreak) sim.maxStreak = sim.streak;
+
+        const wasNitro = sim.nitroActive;
+        sim.nitroActive = sim.streak >= 20;
+        if (!wasNitro && sim.nitroActive) {
+          soundEngine.playNitro();
+        } else {
+          soundEngine.playKeyHit(sim.streak);
+        }
+
+        const nitroMult = sim.nitroActive ? 1.15 : 1.0;
+        sim.playerProgress = Math.min(1, (sim.typedCorrect / sim.totalTargetChars) * nitroMult);
+        const isLastToken = tokenIdx === tokens.length - 1;
+        const isLastChar = charIdx + 1 >= currentWord.length;
+
+        sim.playerBoostTimer = 0.25;
+
+        const elapsedMin = Math.max(0.03, (performance.now() - sim.raceStartMs) / 60000);
+        const curWpm = Math.round(sim.typedCorrect / 5 / elapsedMin);
+        const curAcc = Math.round((sim.typedCorrect / Math.max(1, sim.typedTotal)) * 100);
+
+        setWpm(curWpm);
+        setAccuracy(curAcc);
+        setStreak(sim.streak);
+        setMaxStreak(sim.maxStreak);
+
+        if (isLastChar) {
+          if (isLastToken) {
+            sim.playerProgress = 1;
+            finishRace(curWpm, curAcc, sim.maxStreak);
+          } else {
+            setTokenIdx((t) => t + 1);
+            setCharIdx(0);
+          }
+        } else {
+          setCharIdx((c) => c + 1);
+        }
+      } else {
+        sim.streak = 0;
+        sim.nitroActive = false;
+        soundEngine.playKeyError();
+        setStreak(0);
+        setErrorFlash(true);
+        window.setTimeout(() => setErrorFlash(false), 220);
+        const curAcc = Math.round((sim.typedCorrect / Math.max(1, sim.typedTotal)) * 100);
+        setAccuracy(curAcc);
+      }
+    },
+    [charIdx, finishRace, phase, tokenIdx, tokens]
+  );
+
   // Keyboard listener for typing, Tab toggle, Enter quick-start
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -258,71 +324,12 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
         return;
       }
       if (e.key === ' ') e.preventDefault();
-
-      const currentWord = tokens[tokenIdx] ?? '';
-      const expectedChar = currentWord[charIdx];
-      if (!expectedChar) return;
-
-      const sim = simRef.current;
-      sim.typedTotal += 1;
-
-      if (e.key.toUpperCase() === expectedChar.toUpperCase()) {
-        sim.typedCorrect += 1;
-        sim.streak += 1;
-        if (sim.streak > sim.maxStreak) sim.maxStreak = sim.streak;
-
-        const wasNitro = sim.nitroActive;
-        sim.nitroActive = sim.streak >= 20;
-        if (!wasNitro && sim.nitroActive) {
-          soundEngine.playNitro();
-        } else {
-          soundEngine.playKeyHit(sim.streak);
-        }
-
-        const nitroMult = sim.nitroActive ? 1.15 : 1.0;
-        sim.playerProgress = Math.min(1, (sim.typedCorrect / sim.totalTargetChars) * nitroMult);
-        // Clamp below 1 unless truly all tokens completed
-        const isLastToken = tokenIdx === tokens.length - 1;
-        const isLastChar = charIdx + 1 >= currentWord.length;
-
-        sim.playerBoostTimer = 0.25;
-
-        const elapsedMin = Math.max(0.03, (performance.now() - sim.raceStartMs) / 60000);
-        const curWpm = Math.round(sim.typedCorrect / 5 / elapsedMin);
-        const curAcc = Math.round((sim.typedCorrect / Math.max(1, sim.typedTotal)) * 100);
-
-        setWpm(curWpm);
-        setAccuracy(curAcc);
-        setStreak(sim.streak);
-        setMaxStreak(sim.maxStreak);
-
-        if (isLastChar) {
-          if (isLastToken) {
-            sim.playerProgress = 1;
-            finishRace(curWpm, curAcc, sim.maxStreak);
-          } else {
-            setTokenIdx((t) => t + 1);
-            setCharIdx(0);
-          }
-        } else {
-          setCharIdx((c) => c + 1);
-        }
-      } else {
-        // Typo!
-        sim.streak = 0;
-        sim.nitroActive = false;
-        soundEngine.playKeyError();
-        setStreak(0);
-        setErrorFlash(true);
-        window.setTimeout(() => setErrorFlash(false), 220);
-        const curAcc = Math.round((sim.typedCorrect / Math.max(1, sim.typedTotal)) * 100);
-        setAccuracy(curAcc);
-      }
+      handleCharInput(e.key);
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [charIdx, finishRace, phase, startRace, tokenIdx, tokens]);
+  }, [handleCharInput, phase, startRace]);
 
   // Three.js 3D Track & Racers Loop
   useEffect(() => {
@@ -562,7 +569,11 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
   const nextWord = tokens[tokenIdx + 1] ?? '';
   const expectedChar = (currentWord[charIdx] ?? '').toUpperCase();
 
-  const visibleKeyboard = useMemo(() => settings.showTypingKeyboardHint, [settings.showTypingKeyboardHint]);
+  const showVirtualKeyboard = useMemo(
+    () => showTouchControls || settings.showTypingKeyboardHint,
+    [settings.showTypingKeyboardHint, showTouchControls]
+  );
+  const highlightKey = settings.showTypingKeyboardHint;
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
@@ -573,19 +584,19 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
         <div
           style={{
             position: 'absolute',
-            top: 12,
+            top: isCompactViewport ? 52 : 12,
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 40,
-            width: 'min(640px, 92vw)',
+            width: 'min(640px, 94vw)',
             background: 'rgba(13, 17, 24, 0.85)',
             backdropFilter: 'blur(10px)',
             border: '1px solid rgba(255,255,255,0.16)',
             borderRadius: 14,
-            padding: '8px 14px',
+            padding: isCompactViewport ? '6px 11px' : '8px 14px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 7,
+            gap: 6,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 }}>
@@ -657,7 +668,7 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
         <div
           style={{
             position: 'absolute',
-            top: 96,
+            top: isCompactViewport ? 114 : 96,
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 42,
@@ -680,11 +691,11 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
                   ? '2px solid #ef4444'
                   : '1px solid rgba(56, 189, 248, 0.4)',
               borderRadius: 16,
-              padding: '13px 24px',
+              padding: isCompactViewport ? '9px 14px' : '13px 24px',
               boxShadow: '0 14px 36px rgba(0,0,0,0.5)',
               display: 'flex',
               alignItems: 'center',
-              gap: 16,
+              gap: 14,
               flexWrap: 'wrap',
               justifyContent: 'center',
             }}
@@ -701,11 +712,11 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      minWidth: ch === ' ' ? 26 : 24,
-                      height: 38,
+                      minWidth: ch === ' ' ? (isCompactViewport ? 22 : 26) : isCompactViewport ? 20 : 24,
+                      height: isCompactViewport ? 32 : 38,
                       padding: '0 4px',
                       borderRadius: 8,
-                      fontSize: 26,
+                      fontSize: isCompactViewport ? 21 : 26,
                       fontWeight: 900,
                       color: done ? '#34d399' : active ? '#111827' : '#f1f5f9',
                       background: active ? '#fde047' : done ? 'rgba(16,185,129,0.16)' : 'transparent',
@@ -721,11 +732,11 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
             {nextWord && (
               <div
                 style={{
-                  fontSize: 14,
+                  fontSize: isCompactViewport ? 12.5 : 14,
                   fontWeight: 700,
                   color: '#94a3b8',
                   borderLeft: '1px solid rgba(255,255,255,0.14)',
-                  paddingLeft: 14,
+                  paddingLeft: 12,
                 }}
               >
                 Tiếp: <span style={{ color: '#cbd5e1' }}>{nextWord}</span>
@@ -735,12 +746,12 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
         </div>
       )}
 
-      {/* Virtual Mini-Keyboard Hint at Bottom */}
+      {/* Interactive Virtual Keyboard (Touch Typing on Mobile/Tablet + Key Hint on Desktop) */}
       {phase === 'racing' && (
         <div
           style={{
             position: 'absolute',
-            bottom: 12,
+            bottom: showTouchControls ? 8 : 12,
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 42,
@@ -748,69 +759,91 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
             flexDirection: 'column',
             alignItems: 'center',
             gap: 6,
+            maxWidth: '98vw',
           }}
         >
-          {visibleKeyboard && (
+          {showVirtualKeyboard && (
             <div
               style={{
-                background: 'rgba(13, 17, 24, 0.84)',
+                background: 'rgba(13, 17, 24, 0.88)',
                 backdropFilter: 'blur(10px)',
-                border: '1px solid rgba(255,255,255,0.14)',
+                border: '1px solid rgba(255,255,255,0.16)',
                 borderRadius: 14,
-                padding: '8px 12px',
+                padding: showTouchControls ? '8px 8px' : '8px 12px',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: 4,
+                gap: showTouchControls ? 5 : 4,
+                touchAction: 'manipulation',
               }}
             >
               {KEYBOARD_ROWS.map((row, rIdx) => (
-                <div key={rIdx} style={{ display: 'flex', gap: 4 }}>
+                <div key={rIdx} style={{ display: 'flex', gap: showTouchControls ? 4 : 4 }}>
                   {row.map((k) => {
-                    const isTarget = expectedChar === k;
+                    const isTarget = highlightKey && expectedChar === k;
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={k}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleCharInput(k);
+                        }}
                         style={{
-                          width: 30,
-                          height: 28,
-                          borderRadius: 6,
+                          width: showTouchControls ? 'clamp(26px, 8.6vw, 44px)' : 30,
+                          height: showTouchControls ? 'clamp(34px, 6.2vh, 44px)' : 28,
+                          borderRadius: showTouchControls ? 8 : 6,
                           display: 'grid',
                           placeItems: 'center',
-                          fontSize: 12,
+                          fontSize: showTouchControls ? 14 : 12,
                           fontWeight: 800,
-                          background: isTarget ? '#fde047' : 'rgba(255,255,255,0.09)',
-                          color: isTarget ? '#111827' : '#cbd5e1',
+                          background: isTarget ? '#fde047' : 'rgba(255,255,255,0.11)',
+                          color: isTarget ? '#111827' : '#e2e8f0',
                           border: isTarget
                             ? '2px solid #ffffff'
-                            : '1px solid rgba(255,255,255,0.12)',
+                            : '1px solid rgba(255,255,255,0.16)',
                           boxShadow: isTarget ? '0 0 14px rgba(250, 204, 21, 0.85)' : 'none',
-                          transform: isTarget ? 'scale(1.12)' : 'none',
+                          transform: isTarget ? 'scale(1.08)' : 'none',
+                          touchAction: 'manipulation',
                         }}
                       >
                         {k}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
               ))}
-              <div
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleCharInput(' ');
+                }}
                 style={{
-                  width: 170,
-                  height: 24,
-                  borderRadius: 6,
+                  width: showTouchControls ? 'min(260px, 58vw)' : 170,
+                  height: showTouchControls ? 34 : 24,
+                  borderRadius: 8,
                   display: 'grid',
                   placeItems: 'center',
-                  fontSize: 11,
+                  fontSize: showTouchControls ? 12 : 11,
                   fontWeight: 800,
-                  background: expectedChar === ' ' ? '#fde047' : 'rgba(255,255,255,0.09)',
-                  color: expectedChar === ' ' ? '#111827' : '#94a3b8',
-                  border: expectedChar === ' ' ? '2px solid #fff' : '1px solid rgba(255,255,255,0.12)',
-                  boxShadow: expectedChar === ' ' ? '0 0 14px rgba(250, 204, 21, 0.85)' : 'none',
+                  background: highlightKey && expectedChar === ' ' ? '#fde047' : 'rgba(255,255,255,0.11)',
+                  color: highlightKey && expectedChar === ' ' ? '#111827' : '#cbd5e1',
+                  border:
+                    highlightKey && expectedChar === ' '
+                      ? '2px solid #fff'
+                      : '1px solid rgba(255,255,255,0.16)',
+                  boxShadow:
+                    highlightKey && expectedChar === ' '
+                      ? '0 0 14px rgba(250, 204, 21, 0.85)'
+                      : 'none',
+                  touchAction: 'manipulation',
                 }}
               >
                 SPACE
-              </div>
+              </button>
             </div>
           )}
 
@@ -820,8 +853,16 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
             onClick={() => onToggleKeyboardHint?.()}
           >
             <Keyboard size={13} />
-            <span>{visibleKeyboard ? 'Ẩn bàn phím gợi ý' : 'Hiện bàn phím gợi ý'}</span>
-            <span className="key-cap">Tab</span>
+            <span>
+              {showTouchControls
+                ? highlightKey
+                  ? 'Tắt gợi ý sáng phím'
+                  : 'Bật gợi ý sáng phím'
+                : showVirtualKeyboard
+                ? 'Ẩn bàn phím gợi ý'
+                : 'Hiện bàn phím gợi ý'}
+            </span>
+            {!showTouchControls && <span className="key-cap">Tab</span>}
           </button>
         </div>
       )}
@@ -902,7 +943,7 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
 
             <button className="btn-play" onClick={() => startRace()}>
               <Zap size={16} />
-              XUẤT PHÁT NGAY (Enter)
+              {showTouchControls ? 'XUẤT PHÁT NGAY' : 'XUẤT PHÁT NGAY (Enter)'}
             </button>
           </div>
         </div>
@@ -972,7 +1013,7 @@ export const TypeRaceGame: React.FC<GameComponentProps & { isPaused: boolean }> 
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <button className="btn-play" onClick={() => startRace()}>
-                <RotateCcw size={16} /> Đua Lại (Enter)
+                <RotateCcw size={16} /> {showTouchControls ? 'Đua Lại' : 'Đua Lại (Enter)'}
               </button>
               <button className="btn-secondary" onClick={onExitToHub}>
                 <Home size={16} /> Về Sảnh

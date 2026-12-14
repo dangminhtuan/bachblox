@@ -8,6 +8,8 @@ import {
   createSoccerBallTexture,
 } from '../../engine/threeUtils';
 import { soundEngine } from '../../audio/soundEngine';
+import { useTouchMode } from '../../hooks/useTouchMode';
+import { TouchActionButton, VirtualJoystick } from '../../components/TouchControls';
 import { AvatarConfig, GameComponentProps } from '../../types/platform';
 
 const HALF_W = 32;
@@ -60,6 +62,17 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
   const hostRef = useRef<HTMLDivElement | null>(null);
   const pausedRef = useRef(isPaused);
   pausedRef.current = isPaused;
+  const { showTouchControls, isCompactViewport } = useTouchMode(settings.touchControls);
+
+  const touchInputRef = useRef({ moveX: 0, moveZ: 0, sprint: false });
+  const actionRef = useRef({
+    startShoot: () => {},
+    releaseShoot: () => {},
+    pass: () => {},
+    tackle: () => {},
+    jump: () => {},
+    superShot: () => {},
+  });
 
   const [matchSeed, setMatchSeed] = useState(0);
   const [hud, setHud] = useState<HudState>({
@@ -504,7 +517,8 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
       }
     };
 
-    const onMouseDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
       if (pausedRef.current || finished || goalWaitTimer > 0) return;
       if (e.button === 0) {
         chargingShot = true;
@@ -514,12 +528,45 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
       }
     };
 
-    const onMouseUp = (e: MouseEvent) => {
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
       if (e.button === 0 && chargingShot) {
         chargingShot = false;
         tryPlayerShoot(shotPower);
         shotPower = 0;
       }
+    };
+
+    actionRef.current = {
+      startShoot: () => {
+        if (pausedRef.current || finished || goalWaitTimer > 0 || chargingShot) return;
+        chargingShot = true;
+        shotPower = 0.25;
+      },
+      releaseShoot: () => {
+        if (!chargingShot) return;
+        chargingShot = false;
+        tryPlayerShoot(shotPower);
+        shotPower = 0;
+      },
+      pass: () => {
+        if (pausedRef.current || finished || goalWaitTimer > 0) return;
+        tryPlayerPass();
+      },
+      tackle: () => {
+        if (pausedRef.current || finished || player.dashCooldown > 0) return;
+        player.dashTimer = 0.25;
+        player.dashCooldown = 1.8;
+        soundEngine.playKick(0.3);
+      },
+      jump: () => {
+        if (pausedRef.current || finished || !player.grounded) return;
+        player.vy = 8.4;
+        player.grounded = false;
+      },
+      superShot: () => {
+        trySuperShot();
+      },
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
@@ -540,8 +587,8 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('resize', onResize);
-    renderer.domElement.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('mouseup', onMouseUp);
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('contextmenu', onContextMenu);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
 
@@ -622,9 +669,9 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
           shotPower = Math.min(1, shotPower + dt * 1.45);
         }
 
-        // Player Movement
-        let moveX = 0;
-        let moveZ = 0;
+        // Player Movement (Keyboard + Touch Joystick)
+        let moveX = touchInputRef.current.moveX;
+        let moveZ = touchInputRef.current.moveZ;
         if (keys.has('KeyW') || keys.has('ArrowUp')) moveZ -= 1;
         if (keys.has('KeyS') || keys.has('ArrowDown')) moveZ += 1;
         if (keys.has('KeyA') || keys.has('ArrowLeft')) moveX -= 1;
@@ -632,7 +679,9 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
 
         const inputLen = Math.hypot(moveX, moveZ);
         const isSprinting =
-          (keys.has('ShiftLeft') || keys.has('ShiftRight')) && player.stamina > 5 && inputLen > 0;
+          (keys.has('ShiftLeft') || keys.has('ShiftRight') || touchInputRef.current.sprint) &&
+          player.stamina > 5 &&
+          inputLen > 0.1;
         if (isSprinting) {
           player.stamina = Math.max(0, player.stamina - dt * 28);
         } else {
@@ -640,12 +689,14 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
         }
 
         const speed = player.dashTimer > 0 ? 18.5 : isSprinting ? 12.2 : 8.6;
-        if (inputLen > 0) {
-          moveX /= inputLen;
-          moveZ /= inputLen;
-          player.vel.x = moveX * speed;
-          player.vel.z = moveZ * speed;
-          const targetYaw = Math.atan2(moveX, moveZ);
+        if (inputLen > 0.05) {
+          const norm = Math.max(1, inputLen);
+          const nx = moveX / inputLen;
+          const nz = moveZ / inputLen;
+          const throttle = Math.min(1, norm);
+          player.vel.x = nx * speed * throttle;
+          player.vel.z = nz * speed * throttle;
+          const targetYaw = Math.atan2(nx, nz);
           let diff = targetYaw - player.yaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
@@ -925,8 +976,8 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
-      window.removeEventListener('mouseup', onMouseUp);
-      renderer.domElement.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       renderer.domElement.removeEventListener('wheel', onWheel);
       particles.dispose();
@@ -948,7 +999,7 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
       <div
         style={{
           position: 'absolute',
-          top: 12,
+          top: isCompactViewport ? 54 : 12,
           left: '50%',
           transform: 'translateX(-50%)',
           zIndex: 40,
@@ -960,23 +1011,45 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
           borderRadius: 14,
           overflow: 'hidden',
           boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          whiteSpace: 'nowrap',
         }}
       >
-        <div style={{ padding: '7px 14px', background: 'rgba(37,99,235,0.35)', fontWeight: 800, fontSize: 13 }}>
-          ĐỘI XANH
+        <div
+          style={{
+            padding: isCompactViewport ? '5px 10px' : '7px 14px',
+            background: 'rgba(37,99,235,0.35)',
+            fontWeight: 800,
+            fontSize: isCompactViewport ? 11.5 : 13,
+          }}
+        >
+          {isCompactViewport ? 'XANH' : 'ĐỘI XANH'}
         </div>
-        <div className="font-display" style={{ padding: '6px 14px', fontSize: 22, fontWeight: 900 }}>
+        <div
+          className="font-display"
+          style={{
+            padding: isCompactViewport ? '4px 10px' : '6px 14px',
+            fontSize: isCompactViewport ? 18 : 22,
+            fontWeight: 900,
+          }}
+        >
           {hud.blueScore} - {hud.redScore}
-        </div>
-        <div style={{ padding: '7px 14px', background: 'rgba(220,38,38,0.35)', fontWeight: 800, fontSize: 13 }}>
-          ĐỘI ĐỎ
         </div>
         <div
           style={{
-            padding: '7px 12px',
+            padding: isCompactViewport ? '5px 10px' : '7px 14px',
+            background: 'rgba(220,38,38,0.35)',
+            fontWeight: 800,
+            fontSize: isCompactViewport ? 11.5 : 13,
+          }}
+        >
+          {isCompactViewport ? 'ĐỎ' : 'ĐỘI ĐỎ'}
+        </div>
+        <div
+          style={{
+            padding: isCompactViewport ? '5px 9px' : '7px 12px',
             borderLeft: '1px solid rgba(255,255,255,0.12)',
             fontWeight: 800,
-            fontSize: 14,
+            fontSize: isCompactViewport ? 12.5 : 14,
             color: hud.timeLeft <= 15 ? '#f87171' : '#fde047',
           }}
         >
@@ -1021,13 +1094,14 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
           flexDirection: 'column',
           alignItems: 'center',
           gap: 8,
-          width: 'min(640px, 94vw)',
+          width: showTouchControls ? 'min(320px, 44vw)' : 'min(640px, 94vw)',
+          pointerEvents: 'none',
         }}
       >
         {hud.isChargingShot && (
           <div
             style={{
-              width: 220,
+              width: showTouchControls ? 160 : 220,
               background: 'rgba(13,17,24,0.88)',
               border: '1px solid rgba(255,255,255,0.2)',
               borderRadius: 99,
@@ -1049,28 +1123,28 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 12,
+            gap: showTouchControls ? 8 : 12,
             width: '100%',
             background: 'rgba(13, 17, 24, 0.82)',
             backdropFilter: 'blur(10px)',
             border: '1px solid rgba(255,255,255,0.14)',
             borderRadius: 14,
-            padding: '9px 14px',
+            padding: showTouchControls ? '7px 10px' : '9px 14px',
           }}
         >
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#93c5fd', marginBottom: 4 }}>
-              THỂ LỰC (Shift): {hud.stamina}%
+            <div style={{ fontSize: 10.5, fontWeight: 700, color: '#93c5fd', marginBottom: 4 }}>
+              {showTouchControls ? `LỰC: ${hud.stamina}%` : `THỂ LỰC (Shift): ${hud.stamina}%`}
             </div>
-            <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+            <div style={{ height: 7, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
               <div style={{ height: '100%', width: `${hud.stamina}%`, background: '#38bdf8' }} />
             </div>
           </div>
 
-          <div style={{ flex: 1.3 }}>
+          <div style={{ flex: 1.25 }}>
             <div
               style={{
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: 800,
                 color: hud.superEnergy >= 100 ? '#fde047' : '#fdba74',
                 marginBottom: 4,
@@ -1079,12 +1153,14 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
                 gap: 4,
               }}
             >
-              <Flame size={13} />
-              {hud.superEnergy >= 100
+              <Flame size={12} />
+              {showTouchControls
+                ? `NỘ: ${hud.superEnergy}%`
+                : hud.superEnergy >= 100
                 ? 'SIÊU SÚT SẴN SÀNG! Bấm [R]'
                 : `NỘ SIÊU SÚT: ${hud.superEnergy}%`}
             </div>
-            <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+            <div style={{ height: 7, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
               <div
                 style={{
                   height: '100%',
@@ -1098,36 +1174,119 @@ export const SuperFifaGame: React.FC<GameComponentProps & { isPaused: boolean }>
             </div>
           </div>
 
-          <div
-            style={{
-              fontSize: 11.5,
-              fontWeight: 800,
-              color: hud.dashReady ? '#34d399' : '#64748b',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            [Q] {hud.dashReady ? 'Cướp bóng ✓' : 'Hồi...'}
-          </div>
+          {!showTouchControls && (
+            <div
+              style={{
+                fontSize: 11.5,
+                fontWeight: 800,
+                color: hud.dashReady ? '#34d399' : '#64748b',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              [Q] {hud.dashReady ? 'Cướp bóng ✓' : 'Hồi...'}
+            </div>
+          )}
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', fontSize: 11.5 }}>
-          <span className="hud-pill" style={{ padding: '4px 9px' }}>
-            <span className="key-cap">WASD</span> Chạy
-          </span>
-          <span className="hud-pill" style={{ padding: '4px 9px' }}>
-            <span className="key-cap">Chuột Trái / F</span> Giữ &amp; Thả Sút
-          </span>
-          <span className="hud-pill" style={{ padding: '4px 9px' }}>
-            <span className="key-cap">Chuột Phải / E</span> Chuyền
-          </span>
-          <span className="hud-pill" style={{ padding: '4px 9px' }}>
-            <span className="key-cap">Space</span> Đánh đầu
-          </span>
-          <span className="hud-pill" style={{ padding: '4px 9px', borderColor: 'rgba(250,204,21,0.45)' }}>
-            <span className="key-cap">R</span> Siêu Sút Lửa
-          </span>
-        </div>
+        {!showTouchControls && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', fontSize: 11.5 }}>
+            <span className="hud-pill" style={{ padding: '4px 9px' }}>
+              <span className="key-cap">WASD</span> Chạy
+            </span>
+            <span className="hud-pill" style={{ padding: '4px 9px' }}>
+              <span className="key-cap">Chuột Trái / F</span> Giữ &amp; Thả Sút
+            </span>
+            <span className="hud-pill" style={{ padding: '4px 9px' }}>
+              <span className="key-cap">Chuột Phải / E</span> Chuyền
+            </span>
+            <span className="hud-pill" style={{ padding: '4px 9px' }}>
+              <span className="key-cap">Space</span> Đánh đầu
+            </span>
+            <span className="hud-pill" style={{ padding: '4px 9px', borderColor: 'rgba(250,204,21,0.45)' }}>
+              <span className="key-cap">R</span> Siêu Sút Lửa
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Touch Controls for Phone & Tablet */}
+      {showTouchControls && hud.phase === 'playing' && (
+        <>
+          <div style={{ position: 'absolute', left: 18, bottom: 22, zIndex: 45 }}>
+            <VirtualJoystick
+              disabled={isPaused}
+              onMove={(x, y, sprint) => {
+                touchInputRef.current.moveX = x;
+                touchInputRef.current.moveZ = y;
+                touchInputRef.current.sprint = sprint;
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              position: 'absolute',
+              right: 16,
+              bottom: 18,
+              zIndex: 45,
+              display: 'grid',
+              gridTemplateColumns: 'auto auto',
+              gridTemplateRows: 'auto auto',
+              gap: 10,
+              alignItems: 'end',
+              justifyItems: 'center',
+            }}
+          >
+            <TouchActionButton
+              label="SIÊU"
+              sublabel={hud.superEnergy >= 100 ? 'SẴN SÀNG' : `${hud.superEnergy}%`}
+              icon={<Flame size={14} />}
+              size="sm"
+              color={hud.superEnergy >= 100 ? 'linear-gradient(135deg, #f97316, #eab308)' : 'rgba(249,115,22,0.35)'}
+              activeGlow={hud.superEnergy >= 100}
+              disabled={hud.superEnergy < 100 || isPaused}
+              onTap={() => actionRef.current.superShot()}
+            />
+
+            <TouchActionButton
+              label="NHẢY"
+              sublabel="Đánh đầu"
+              size="sm"
+              color="rgba(59,130,246,0.45)"
+              disabled={isPaused}
+              onTap={() => actionRef.current.jump()}
+            />
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+              <TouchActionButton
+                label="CƯỚP"
+                sublabel={hud.dashReady ? 'Sẵn sàng' : 'Hồi...'}
+                size="md"
+                color="rgba(16,185,129,0.55)"
+                disabled={!hud.dashReady || isPaused}
+                onTap={() => actionRef.current.tackle()}
+              />
+              <TouchActionButton
+                label="CHUYỀN"
+                size="md"
+                color="rgba(56,189,248,0.55)"
+                disabled={isPaused}
+                onTap={() => actionRef.current.pass()}
+              />
+            </div>
+
+            <TouchActionButton
+              label="⚽ SÚT"
+              sublabel="Giữ tụ lực"
+              size="lg"
+              color="rgba(239,68,68,0.75)"
+              disabled={isPaused}
+              onPressStart={() => actionRef.current.startShoot()}
+              onPressEnd={() => actionRef.current.releaseShoot()}
+            />
+          </div>
+        </>
+      )}
 
       {/* Full-Time Modal */}
       {hud.phase === 'finished' && (

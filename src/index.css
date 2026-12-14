@@ -573,6 +573,8 @@ input {
 .modal-card {
   width: 100%;
   max-width: 500px;
+  max-height: 92vh;
+  overflow-y: auto;
   background: #1a202c;
   border: 1px solid var(--border-strong);
   border-radius: 18px;
@@ -590,6 +592,9 @@ input {
   background: #0b0e13;
   overflow: hidden;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
 }
 
 .ingame-canvas-host {
@@ -597,6 +602,7 @@ input {
   inset: 0;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 .ingame-topleft {
@@ -680,4 +686,138 @@ input {
 
 .toggle-switch.on .toggle-knob {
   transform: translateX(20px);
+}
+
+/* Virtual Touch Controls */
+.touch-joystick-base {
+  position: relative;
+  width: clamp(114px, 18vw, 138px);
+  height: clamp(114px, 18vw, 138px);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.42);
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+  touch-action: none;
+  user-select: none;
+}
+
+.touch-joystick-base.sprinting {
+  border-color: rgba(56, 189, 248, 0.85);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+}
+
+.touch-joystick-ring {
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+.touch-joystick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44%;
+  height: 44%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.92), rgba(203, 213, 225, 0.72));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.touch-joystick-knob.active {
+  background: radial-gradient(circle at 35% 35%, #ffffff, #7dd3fc);
+}
+
+.touch-sprint-tag {
+  position: absolute;
+  bottom: -20px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 800;
+  color: #7dd3fc;
+  white-space: nowrap;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.touch-btn {
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.62);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  touch-action: none;
+  user-select: none;
+  transition: transform 0.08s ease, opacity 0.15s ease;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.touch-btn:disabled {
+  opacity: 0.4;
+}
+
+.touch-btn.pressed {
+  transform: scale(0.91);
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.touch-btn.glow {
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.65);
+}
+
+.touch-btn-lg {
+  width: clamp(74px, 11vw, 88px);
+  height: clamp(74px, 11vw, 88px);
+}
+
+.touch-btn-md {
+  width: clamp(58px, 8.5vw, 68px);
+  height: clamp(58px, 8.5vw, 68px);
+}
+
+.touch-btn-sm {
+  width: clamp(48px, 7vw, 56px);
+  height: clamp(48px, 7vw, 56px);
+}
+
+.touch-btn-label {
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.05;
+  text-align: center;
+}
+
+.touch-btn-sub {
+  font-size: 9.5px;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+@media (max-width: 960px) {
+  .topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .nav-pill {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+
+  .hud-pill {
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+
+  .hide-on-compact {
+    display: none;
+  }
 }

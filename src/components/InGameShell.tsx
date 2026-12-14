@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Coins, Home, Menu, Play, Settings, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Coins, Home, Maximize2, Menu, Minimize2, Play, Settings, Volume2, VolumeX } from 'lucide-react';
 import { GameManifest } from '../types/platform';
 
 interface InGameShellProps {
@@ -25,6 +25,27 @@ export const InGameShell: React.FC<InGameShellProps> = ({
   onExitToHub,
   children,
 }) => {
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const canFullscreen =
+    typeof document !== 'undefined' && typeof document.documentElement.requestFullscreen === 'function';
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = () => {
+    if (!canFullscreen) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen().catch(() => {});
+    }
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -45,7 +66,7 @@ export const InGameShell: React.FC<InGameShellProps> = ({
         <button className="hud-pill" onClick={onTogglePause} title="Mở Menu (ESC)">
           <Menu size={15} />
           <span>Menu</span>
-          <span className="key-cap">ESC</span>
+          <span className="key-cap hide-on-compact">ESC</span>
         </button>
 
         <button
@@ -56,6 +77,17 @@ export const InGameShell: React.FC<InGameShellProps> = ({
         >
           {soundEnabled ? <Volume2 size={15} color="#34d399" /> : <VolumeX size={15} color="#f87171" />}
         </button>
+
+        {canFullscreen && (
+          <button
+            className="hud-pill"
+            onClick={handleToggleFullscreen}
+            title={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+            aria-label="Toàn màn hình"
+          >
+            {isFullscreen ? <Minimize2 size={15} color="#7dd3fc" /> : <Maximize2 size={15} />}
+          </button>
+        )}
 
         <div className="hud-pill" style={{ color: '#ffd44d' }}>
           <Coins size={14} />

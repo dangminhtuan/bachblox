@@ -1,5 +1,5 @@
 import React from 'react';
-import { Keyboard, Monitor, Sliders, Volume2, X } from 'lucide-react';
+import { Keyboard, Monitor, Sliders, Smartphone, Volume2, X } from 'lucide-react';
 import { SettingsConfig } from '../types/platform';
 
 interface SettingsModalProps {
@@ -110,6 +110,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
           </div>
           <div className="tip-banner">
             💡 <strong>Mẹo nhanh:</strong> Bấm phím <span className="key-cap">Tab</span> ngay trên đường đua để ẩn hoặc hiện bàn phím gợi ý tức thì mà không cần mở Cài đặt!
+          </div>
+        </div>
+
+        {/* Touch Controls Mode */}
+        <div
+          style={{
+            background: 'rgba(255,255,255,0.04)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 12,
+            padding: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 9,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Smartphone size={17} color="#34d399" />
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 700 }}>Tay cầm cảm ứng (Điện thoại / Tablet)</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  Joystick di chuyển + cụm nút hành động trên màn hình
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 5 }}>
+              <button
+                className={`filter-pill ${settings.touchControls === 'auto' ? 'active' : ''}`}
+                onClick={() => onUpdate({ touchControls: 'auto' })}
+              >
+                Tự động
+              </button>
+              <button
+                className={`filter-pill ${settings.touchControls === 'on' ? 'active' : ''}`}
+                onClick={() => onUpdate({ touchControls: 'on' })}
+              >
+                Luôn bật
+              </button>
+              <button
+                className={`filter-pill ${settings.touchControls === 'off' ? 'active' : ''}`}
+                onClick={() => onUpdate({ touchControls: 'off' })}
+              >
+                Tắt
+              </button>
+            </div>
+          </div>
+          <div className="tip-banner">
+            💡 <strong>Mẹo nhanh:</strong> Kéo Joystick sát mép ngoài để tự động chạy nhanh (Sprint). Nếu dùng Tablet gắn bàn phím rời, chọn <strong>Tắt</strong> để màn hình thoáng hơn.
           </div>
         </div>
 

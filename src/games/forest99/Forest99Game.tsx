@@ -4,6 +4,8 @@ import { Flame, Flashlight, Hammer, Heart, Home, Moon, RotateCcw, Shield, Sun, T
 import { animateAvatar, AvatarRig, createBlockyAvatar } from '../../engine/avatar3d';
 import { createNameplateSprite, createParticleSystem, createStudTexture } from '../../engine/threeUtils';
 import { soundEngine } from '../../audio/soundEngine';
+import { useTouchMode } from '../../hooks/useTouchMode';
+import { TouchActionButton, VirtualJoystick } from '../../components/TouchControls';
 import { AvatarConfig, ForestSaveData, GameComponentProps } from '../../types/platform';
 
 const FOREST_RADIUS = 56;
@@ -16,6 +18,8 @@ interface TreeNode {
   pos: THREE.Vector3;
   hp: number;
   alive: boolean;
+  materials: THREE.MeshStandardMaterial[];
+  occluded: boolean;
 }
 
 interface PickupNode {
@@ -84,6 +88,8 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const pausedRef = useRef(isPaused);
   pausedRef.current = isPaused;
+  const { showTouchControls, isCompactViewport } = useTouchMode(settings.touchControls);
+  const touchInputRef = useRef({ moveX: 0, moveZ: 0, sprint: false });
 
   const [runSeed, setRunSeed] = useState(0);
   const [startData, setStartData] = useState<ForestSaveData | null>(null);
@@ -120,10 +126,16 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
     craft: (recipe: 'axe' | 'flashlight' | 'fence' | 'cook') => void;
     eat: (kind: 'berry' | 'cooked') => void;
     toggleCrafting: () => void;
+    interact: () => void;
+    toggleFlashlight: () => void;
+    jump: () => void;
   }>({
     craft: () => {},
     eat: () => {},
     toggleCrafting: () => {},
+    interact: () => {},
+    toggleFlashlight: () => {},
+    jump: () => {},
   });
 
   const onAddCoinsRef = useRef(onAddCoins);
@@ -297,26 +309,30 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
     fenceGroup.visible = startData.hasFence;
     scene.add(fenceGroup);
 
-    // Trees
+    // Trees (each tree holds its own materials so trees between camera & player can fade cleanly)
     const trees: TreeNode[] = [];
-    const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b3e26', roughness: 0.9 });
-    const leafMat1 = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.85 });
-    const leafMat2 = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.85 });
+    const baseTrunkMat = new THREE.MeshStandardMaterial({ color: '#6b3e26', roughness: 0.9 });
+    const baseLeafMat1 = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.85 });
+    const baseLeafMat2 = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.85 });
 
     for (let i = 0; i < 36; i++) {
-      const r = 13 + Math.random() * 38;
+      const r = 14.5 + Math.random() * 37;
       const a = (i / 36) * Math.PI * 2 + Math.random() * 0.25;
       const px = Math.cos(a) * r;
       const pz = Math.sin(a) * r;
 
+      const tTrunkMat = baseTrunkMat.clone();
+      const tLeafMat1 = baseLeafMat1.clone();
+      const tLeafMat2 = baseLeafMat2.clone();
+
       const tg = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.6, 0.85), trunkMat);
+      const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.6, 0.85), tTrunkMat);
       trunk.position.y = 1.3;
       trunk.castShadow = isHigh;
-      const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.2, 6), leafMat1);
+      const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.2, 6), tLeafMat1);
       c1.position.y = 3.4;
       c1.castShadow = isHigh;
-      const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.55, 2.7, 6), leafMat2);
+      const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.55, 2.7, 6), tLeafMat2);
       c2.position.y = 5.1;
       tg.add(trunk, c1, c2);
       tg.position.set(px, 0, pz);
@@ -327,8 +343,13 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
         pos: new THREE.Vector3(px, 0, pz),
         hp: 3,
         alive: true,
+        materials: [tTrunkMat, tLeafMat1, tLeafMat2],
+        occluded: false,
       });
     }
+    baseTrunkMat.dispose();
+    baseLeafMat1.dispose();
+    baseLeafMat2.dispose();
 
     // Berry Bushes & Scrap Piles
     const pickups: PickupNode[] = [];
@@ -562,7 +583,7 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
 
     // Camera & Input
     let camYaw = 0;
-    let dragging = false;
+    let camPointerId: number | null = null;
     let lastMouseX = 0;
     const keys = new Set<string>();
 
@@ -651,6 +672,22 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
       }
     };
 
+    actionRef.current.interact = handleInteract;
+    actionRef.current.toggleFlashlight = () => {
+      if (ended || pausedRef.current) return;
+      if (battery > 2) {
+        flashlightOn = !flashlightOn;
+        soundEngine.playFlashlightClick();
+      } else {
+        flashlightOn = false;
+      }
+    };
+    actionRef.current.jump = () => {
+      if (ended || pausedRef.current || !playerGrounded) return;
+      playerVy = 8.2;
+      playerGrounded = false;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (pausedRef.current) return;
       keys.add(e.code);
@@ -663,12 +700,7 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
         handleInteract();
       }
       if (e.code === 'KeyF' && !ended) {
-        if (battery > 2) {
-          flashlightOn = !flashlightOn;
-          soundEngine.playFlashlightClick();
-        } else {
-          flashlightOn = false;
-        }
+        actionRef.current.toggleFlashlight();
       }
       if (e.code === 'KeyC' && !ended) {
         craftingOpen = !craftingOpen;
@@ -686,17 +718,20 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      dragging = true;
+      if (camPointerId !== null) return;
+      camPointerId = e.pointerId;
       lastMouseX = e.clientX;
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (!dragging || pausedRef.current) return;
+      if (e.pointerId !== camPointerId || pausedRef.current) return;
       const dx = e.clientX - lastMouseX;
       lastMouseX = e.clientX;
       camYaw -= dx * 0.006 * settings.cameraSensitivity;
     };
-    const onPointerUp = () => {
-      dragging = false;
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId === camPointerId) {
+        camPointerId = null;
+      }
     };
     const onResize = () => {
       if (!host) return;
@@ -713,6 +748,7 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
 
     let rafId = 0;
     let prev = performance.now();
@@ -804,16 +840,20 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
         if (keys.has('KeyQ') || keys.has('ArrowLeft')) camYaw += dt * 2.1 * settings.cameraSensitivity;
         if (keys.has('ArrowRight')) camYaw -= dt * 2.1 * settings.cameraSensitivity;
 
-        // Movement relative to camera yaw
-        let forwardIn = 0;
-        let rightIn = 0;
+        // Movement relative to camera yaw (Keyboard + Touch Joystick)
+        let forwardIn = -touchInputRef.current.moveZ;
+        let rightIn = touchInputRef.current.moveX;
         if (keys.has('KeyW') || keys.has('ArrowUp')) forwardIn += 1;
         if (keys.has('KeyS') || keys.has('ArrowDown')) forwardIn -= 1;
         if (keys.has('KeyD')) rightIn += 1;
         if (keys.has('KeyA')) rightIn -= 1;
 
-        const hasMove = forwardIn !== 0 || rightIn !== 0;
-        const sprinting = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && hunger > 8 && hasMove;
+        const moveLen = Math.hypot(forwardIn, rightIn);
+        const hasMove = moveLen > 0.08;
+        const sprinting =
+          (keys.has('ShiftLeft') || keys.has('ShiftRight') || touchInputRef.current.sprint) &&
+          hunger > 8 &&
+          hasMove;
         const moveSpeed = sprinting ? 11.4 : 7.8;
 
         let curSpeed = 0;
@@ -824,7 +864,8 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
             .addScaledVector(forwardVec, forwardIn)
             .addScaledVector(rightVec, rightIn)
             .normalize();
-          playerPos.addScaledVector(dir, moveSpeed * dt);
+          const throttle = Math.min(1, moveLen);
+          playerPos.addScaledVector(dir, moveSpeed * throttle * dt);
           const distFromOrigin = Math.hypot(playerPos.x, playerPos.z);
           if (distFromOrigin > FOREST_RADIUS - 1.5) {
             const scale = (FOREST_RADIUS - 1.5) / distFromOrigin;
@@ -836,7 +877,7 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           playerYaw += diff * Math.min(1, dt * 13);
-          curSpeed = moveSpeed;
+          curSpeed = moveSpeed * throttle;
         }
 
         if (!playerGrounded) {
@@ -1027,6 +1068,36 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
       camera.position.lerp(new THREE.Vector3(camX, playerPos.y + 6.8, camZ), Math.min(1, dt * 10));
       camera.lookAt(playerPos.x, playerPos.y + 1.7, playerPos.z);
 
+      // Fade trees sitting directly between camera and player so view stays clear
+      const segDx = playerPos.x - camera.position.x;
+      const segDz = playerPos.z - camera.position.z;
+      const segLenSq = segDx * segDx + segDz * segDz;
+      for (const t of trees) {
+        let shouldFade = false;
+        if (t.alive && segLenSq > 0.1) {
+          const vx = t.pos.x - camera.position.x;
+          const vz = t.pos.z - camera.position.z;
+          const proj = (vx * segDx + vz * segDz) / segLenSq;
+          if (proj > 0.05 && proj < 0.95) {
+            const cx = camera.position.x + segDx * proj;
+            const cz = camera.position.z + segDz * proj;
+            const perpSq = (t.pos.x - cx) ** 2 + (t.pos.z - cz) ** 2;
+            if (perpSq < 2.8 * 2.8) {
+              shouldFade = true;
+            }
+          }
+        }
+        if (shouldFade !== t.occluded) {
+          t.occluded = shouldFade;
+          for (const mat of t.materials) {
+            mat.transparent = shouldFade;
+            mat.opacity = shouldFade ? 0.2 : 1.0;
+            mat.depthWrite = !shouldFade;
+            mat.needsUpdate = true;
+          }
+        }
+      }
+
       // Compute nearby prompt
       let prompt: string | null = null;
       if (playerPos.length() < 3.8) {
@@ -1084,6 +1155,10 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      for (const t of trees) {
+        for (const m of t.materials) m.dispose();
+      }
       particles.dispose();
       groundTex.dispose();
       renderer.dispose();
@@ -1092,6 +1167,18 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
   }, [avatar, runSeed, settings.cameraSensitivity, settings.graphicsQuality, startData]);
 
   const savedPreview = forestSave && forestSave.night > 1 ? forestSave : null;
+
+  const getTouchInteractMeta = (prompt: string | null) => {
+    if (!prompt) return { label: 'DÙNG', icon: '✋', active: false };
+    if (prompt.includes('Chặt')) return { label: 'CHẶT', icon: '🪵', active: true };
+    if (prompt.includes('Lửa')) return { label: 'THÊM GỖ', icon: '🔥', active: true };
+    if (prompt.includes('Quả')) return { label: 'HÁI', icon: '🍓', active: true };
+    if (prompt.includes('Sắt')) return { label: 'NHẶT', icon: '⚙️', active: true };
+    if (prompt.includes('Giải cứu')) return { label: 'CỨU', icon: '🆘', active: true };
+    if (prompt.includes('Chế Tạo')) return { label: 'CHẾ TẠO', icon: '🔨', active: true };
+    return { label: 'DÙNG', icon: '✋', active: true };
+  };
+  const interactMeta = getTouchInteractMeta(hud.interactPrompt);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
@@ -1102,51 +1189,51 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
         <div
           style={{
             position: 'absolute',
-            top: 12,
-            left: '50%',
-            transform: 'translateX(-50%)',
+            top: isCompactViewport ? 54 : 12,
+            left: isCompactViewport ? 12 : '50%',
+            transform: isCompactViewport ? 'none' : 'translateX(-50%)',
             zIndex: 40,
             display: 'flex',
             alignItems: 'center',
-            gap: 12,
+            gap: isCompactViewport ? 7 : 11,
             background: 'rgba(13, 17, 24, 0.85)',
             backdropFilter: 'blur(10px)',
             border: hud.deerAlert
               ? '1px solid rgba(239,68,68,0.85)'
               : '1px solid rgba(255,255,255,0.16)',
-            borderRadius: 14,
-            padding: '7px 16px',
+            borderRadius: 12,
+            padding: isCompactViewport ? '5px 10px' : '7px 14px',
+            whiteSpace: 'nowrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 900, fontSize: 15 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 900, fontSize: isCompactViewport ? 12.5 : 14.5 }}>
             {hud.dayStage === 'day' ? (
-              <Sun size={18} color="#facc15" />
+              <Sun size={16} color="#facc15" />
             ) : hud.dayStage === 'dusk' ? (
-              <Sun size={18} color="#f97316" />
+              <Sun size={16} color="#f97316" />
             ) : (
-              <Moon size={18} color="#93c5fd" />
+              <Moon size={16} color="#93c5fd" />
             )}
-            <span>ĐÊM {hud.night} / 99</span>
+            <span>ĐÊM {hud.night}/99</span>
           </div>
-          <span style={{ color: 'var(--text-secondary)', fontSize: 12.5, fontWeight: 700 }}>
-            {hud.dayStage === 'day' ? 'Ban ngày' : hud.dayStage === 'dusk' ? 'Hoàng hôn' : 'Ban đêm'} •{' '}
-            {hud.stageTimer}s
+          <span style={{ color: 'var(--text-secondary)', fontSize: isCompactViewport ? 11.5 : 12.5, fontWeight: 700 }}>
+            {hud.dayStage === 'day' ? 'Ngày' : hud.dayStage === 'dusk' ? 'Chiều' : 'Đêm'} • {hud.stageTimer}s
           </span>
           <span
             style={{
-              fontSize: 11.5,
+              fontSize: isCompactViewport ? 11 : 11.5,
               fontWeight: 800,
-              padding: '2px 8px',
+              padding: '2px 7px',
               borderRadius: 99,
               background: 'rgba(249,115,22,0.2)',
               color: '#fdba74',
             }}
           >
-            🔥 Cấp {hud.campfireLevel} ({hud.campfireFuel}%)
+            🔥 {hud.campfireLevel} ({hud.campfireFuel}%)
           </span>
           {hud.rescuedCount > 0 && (
-            <span style={{ fontSize: 11.5, fontWeight: 800, color: '#86efac' }}>
-              ×{1 + hud.rescuedCount} Tốc độ
+            <span style={{ fontSize: 11, fontWeight: 800, color: '#86efac' }}>
+              ×{1 + hud.rescuedCount}
             </span>
           )}
         </div>
@@ -1157,33 +1244,35 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
         <div
           style={{
             position: 'absolute',
-            top: 12,
+            top: isCompactViewport ? 54 : 12,
             right: 12,
             zIndex: 40,
             display: 'flex',
-            gap: 7,
+            gap: 6,
             flexWrap: 'wrap',
             justifyContent: 'flex-end',
+            maxWidth: isCompactViewport ? '48vw' : 'none',
           }}
         >
-          <div className="hud-pill">🪵 {hud.wood} Gỗ</div>
-          <div className="hud-pill">⚙️ {hud.scrap} Sắt</div>
+          <div className="hud-pill">🪵 {hud.wood}{isCompactViewport ? '' : ' Gỗ'}</div>
+          <div className="hud-pill">⚙️ {hud.scrap}{isCompactViewport ? '' : ' Sắt'}</div>
           <button
             className="hud-pill"
             onClick={() => actionRef.current.eat('berry')}
-            title="Bấm [1] để ăn Quả Mọng (+18 No)"
+            title="Ăn Quả Mọng (+18 No)"
           >
-            🍓 {hud.berries} <span className="key-cap">1</span>
+            🍓 {hud.berries} {!showTouchControls && <span className="key-cap">1</span>}
           </button>
           <button
             className="hud-pill"
             onClick={() => actionRef.current.eat('cooked')}
-            title="Bấm [2] để ăn Đồ Nướng (+45 No, +22 Máu)"
+            title="Ăn Đồ Nướng (+45 No, +22 Máu)"
           >
-            🍖 {hud.cookedFood} <span className="key-cap">2</span>
+            🍖 {hud.cookedFood} {!showTouchControls && <span className="key-cap">2</span>}
           </button>
           <button className="hud-pill" onClick={() => actionRef.current.toggleCrafting()}>
-            <Hammer size={14} color="#fde047" /> Chế tạo <span className="key-cap">C</span>
+            <Hammer size={14} color="#fde047" /> {isCompactViewport ? '' : 'Chế tạo '}
+            {!showTouchControls && <span className="key-cap">C</span>}
           </button>
         </div>
       )}
@@ -1193,19 +1282,20 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
         <div
           style={{
             position: 'absolute',
-            top: 66,
+            top: isCompactViewport ? 98 : 66,
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 45,
             background: 'rgba(15, 23, 42, 0.9)',
             border: '1px solid rgba(250, 204, 21, 0.45)',
             borderRadius: 12,
-            padding: '8px 16px',
-            fontSize: 13.5,
+            padding: '8px 14px',
+            fontSize: isCompactViewport ? 12 : 13.5,
             fontWeight: 800,
             color: '#fef08a',
             boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-            whiteSpace: 'nowrap',
+            maxWidth: '90vw',
+            textAlign: 'center',
           }}
         >
           {hud.toastBanner}
@@ -1231,7 +1321,7 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
           style={{
             position: 'absolute',
             right: 14,
-            top: 64,
+            top: isCompactViewport ? 98 : 64,
             zIndex: 48,
             width: 280,
             background: 'rgba(18, 24, 36, 0.94)',
@@ -1315,10 +1405,11 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
             flexDirection: 'column',
             alignItems: 'center',
             gap: 8,
-            width: 'min(620px, 94vw)',
+            width: showTouchControls ? 'min(340px, 46vw)' : 'min(620px, 94vw)',
+            pointerEvents: 'none',
           }}
         >
-          {hud.interactPrompt && (
+          {hud.interactPrompt && !showTouchControls && (
             <div
               className="animate-pulse-green"
               style={{
@@ -1341,35 +1432,35 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
               backdropFilter: 'blur(10px)',
               border: '1px solid rgba(255,255,255,0.14)',
               borderRadius: 14,
-              padding: '9px 14px',
+              padding: showTouchControls ? '7px 10px' : '9px 14px',
               display: 'grid',
               gridTemplateColumns: '1fr 1fr 1fr',
-              gap: 12,
+              gap: showTouchControls ? 8 : 12,
             }}
           >
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-                <Heart size={12} /> MÁU: {hud.hp}%
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+                <Heart size={11} /> {showTouchControls ? `${hud.hp}%` : `MÁU: ${hud.hp}%`}
               </div>
-              <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+              <div style={{ height: 7, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
                 <div style={{ height: '100%', width: `${hud.hp}%`, background: '#ef4444' }} />
               </div>
             </div>
 
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#fdba74', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-                <Flame size={12} /> ĐỘ NO: {hud.hunger}%
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: '#fdba74', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+                <Flame size={11} /> {showTouchControls ? `${hud.hunger}%` : `ĐỘ NO: ${hud.hunger}%`}
               </div>
-              <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+              <div style={{ height: 7, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
                 <div style={{ height: '100%', width: `${hud.hunger}%`, background: '#f59e0b' }} />
               </div>
             </div>
 
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: hud.flashlightOn ? '#fef08a' : '#94a3b8', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-                <Flashlight size={12} /> ĐÈN PIN [F]: {hud.battery}%
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: hud.flashlightOn ? '#fef08a' : '#94a3b8', display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+                <Flashlight size={11} /> {showTouchControls ? `${hud.battery}%` : `ĐÈN PIN [F]: ${hud.battery}%`}
               </div>
-              <div style={{ height: 8, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
+              <div style={{ height: 7, borderRadius: 99, background: 'rgba(255,255,255,0.12)', overflow: 'hidden' }}>
                 <div
                   style={{
                     height: '100%',
@@ -1381,24 +1472,86 @@ export const Forest99Game: React.FC<GameComponentProps & { isPaused: boolean }> 
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, justifyContent: 'center', fontSize: 11 }}>
-            <span className="hud-pill" style={{ padding: '3px 8px' }}>
-              <span className="key-cap">WASD</span> Đi
-            </span>
-            <span className="hud-pill" style={{ padding: '3px 8px' }}>
-              <span className="key-cap">Kéo chuột / Q</span> Xoay góc nhìn
-            </span>
-            <span className="hud-pill" style={{ padding: '3px 8px' }}>
-              <span className="key-cap">E</span> Tương tác
-            </span>
-            <span className="hud-pill" style={{ padding: '3px 8px' }}>
-              <span className="key-cap">F</span> Bật/Tắt Đèn Pin
-            </span>
-            <span className="hud-pill" style={{ padding: '3px 8px' }}>
-              <span className="key-cap">C</span> Chế tạo
-            </span>
-          </div>
+          {!showTouchControls && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, justifyContent: 'center', fontSize: 11 }}>
+              <span className="hud-pill" style={{ padding: '3px 8px' }}>
+                <span className="key-cap">WASD</span> Đi
+              </span>
+              <span className="hud-pill" style={{ padding: '3px 8px' }}>
+                <span className="key-cap">Kéo chuột / Q</span> Xoay góc nhìn
+              </span>
+              <span className="hud-pill" style={{ padding: '3px 8px' }}>
+                <span className="key-cap">E</span> Tương tác
+              </span>
+              <span className="hud-pill" style={{ padding: '3px 8px' }}>
+                <span className="key-cap">F</span> Bật/Tắt Đèn Pin
+              </span>
+              <span className="hud-pill" style={{ padding: '3px 8px' }}>
+                <span className="key-cap">C</span> Chế tạo
+              </span>
+            </div>
+          )}
         </div>
+      )}
+
+      {/* Touch Controls for Phone & Tablet */}
+      {showTouchControls && hud.phase === 'playing' && (
+        <>
+          <div style={{ position: 'absolute', left: 18, bottom: 22, zIndex: 45 }}>
+            <VirtualJoystick
+              disabled={isPaused}
+              onMove={(x, y, sprint) => {
+                touchInputRef.current.moveX = x;
+                touchInputRef.current.moveZ = y;
+                touchInputRef.current.sprint = sprint;
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              position: 'absolute',
+              right: 16,
+              bottom: 18,
+              zIndex: 45,
+              display: 'grid',
+              gridTemplateColumns: 'auto auto',
+              gap: 10,
+              alignItems: 'end',
+              justifyItems: 'center',
+            }}
+          >
+            <TouchActionButton
+              label="NHẢY"
+              size="sm"
+              color="rgba(59,130,246,0.45)"
+              disabled={isPaused}
+              onTap={() => actionRef.current.jump()}
+            />
+
+            <TouchActionButton
+              label={hud.flashlightOn ? 'TẮT ĐÈN' : 'BẬT ĐÈN'}
+              sublabel={`${hud.battery}%`}
+              icon={<Flashlight size={15} />}
+              size="md"
+              color={hud.flashlightOn ? 'linear-gradient(135deg, #facc15, #f59e0b)' : 'rgba(250,204,21,0.45)'}
+              activeGlow={hud.flashlightOn}
+              disabled={isPaused}
+              onTap={() => actionRef.current.toggleFlashlight()}
+            />
+
+            <div style={{ gridColumn: '1 / -1', justifySelf: 'end' }}>
+              <TouchActionButton
+                label={`${interactMeta.icon} ${interactMeta.label}`}
+                size="lg"
+                color={interactMeta.active ? 'rgba(0, 176, 111, 0.85)' : 'rgba(255,255,255,0.18)'}
+                activeGlow={interactMeta.active}
+                disabled={isPaused}
+                onTap={() => actionRef.current.interact()}
+              />
+            </div>
+          </div>
+        </>
       )}
 
       {/* Intro Modal */}

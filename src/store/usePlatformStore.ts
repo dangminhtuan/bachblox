@@ -220,6 +220,7 @@ export const DEFAULT_STATE: PlatformSaveState = {
     graphicsQuality: 'high',
     showTypingKeyboardHint: true,
     cameraSensitivity: 1.0,
+    touchControls: 'auto',
   },
   lastDailyBonusDate: '',
 };
